@@ -46,6 +46,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <div id="log">
 <section><div class="row">
 <select id="student" class="grow" aria-label="Student"></select>
+<label>Sort by <select id="sort"><option value="name">Student</option><option value="class">Class</option></select></label>
 <select id="type" aria-label="Record type"><option>Email</option><option>Phone call</option><option>Meeting</option></select>
 </div></section>
 <div class="cols">
@@ -88,11 +89,17 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <div class="row"><button id="add">Add contact</button><button id="saveContacts">Save contacts as JSON</button><button id="backup">Save full backup</button><label>Load JSON <input type="file" id="json" accept=".json"></label></div>
 </section>
 <section id="editor" hidden><h2>Edit contact</h2><div id="fields"></div><div class="row"><button id="saveEdit" class="main">Save contact</button><button id="cancel">Cancel</button></div></section>
-<section class="scroll"><table id="list"></table></section>
+<section>
+<div class="row"><label>Sort by <select id="sort2"><option value="name">Student</option><option value="class">Class</option></select></label>
+<button id="demo">Load test class</button><button id="removeDemo">Remove test data</button></div>
+<div class="row"><b id="count"></b><select id="bulkField" aria-label="Field to set"><option>Year</option><option>Semester</option><option>Course</option><option>Period</option></select>
+<input id="bulkValue" class="grow" placeholder="New value" aria-label="New value"><button id="bulk" class="main">Set for selected</button></div>
+<div class="scroll"><table id="list"></table></div>
+</section>
 </div>
 
 <div id="records" hidden>
-<section><div class="row"><input id="search" class="grow" placeholder="Search records" aria-label="Search records"><button id="download" class="main">Download records</button></div></section>
+<section><div class="row"><input id="search" class="grow" placeholder="Search records" aria-label="Search records"><label>Sort by <select id="recordSort"><option value="new">Newest</option><option value="name">Student</option><option value="class">Class</option></select></label><button id="download" class="main">Download records</button></div></section>
 <div id="recordList"></div>
 </div>
 </main>
@@ -100,7 +107,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <script>
 const $=id=>document.getElementById(id);
 const KEY='commLog.v1';
-const COLS=['Student Name','Class','Student Email','Student Phone','Parent/Guardian Name','Parent/Guardian Email','Parent/Guardian Phone'];
+const COLS=['Student Name','Year','Semester','Course','Period','Student Email','Student Phone','Parent/Guardian Name','Parent/Guardian Email','Parent/Guardian Phone'];
 let db={teacher:'',students:[],records:[],templates:[
 'Good morning!','Good afternoon!',
 "This is __teacher_name__ from __student_name__'s __class__.",
@@ -108,6 +115,39 @@ let db={teacher:'',students:[],records:[],templates:[
 'Please feel free to reply with any questions.','Thank you!']};
 try{Object.assign(db,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let editing=null;
+const picked=new Set();
+const NAMES=[['Year',/^(school[ _]*)?year$/i],['Semester',/^(semester|term)$/i],['Course',/^(course|class)([ _]*name)?$/i],['Period',/^(period|block|section|hour)$/i]];
+// Rename alternate headers (such as Class or Term) to the standard four
+function normalize(f){
+  const out={};
+  for(const[k,v]of Object.entries(f)){
+    const hit=NAMES.find(n=>n[1].test(k.trim()));
+    const key=hit&&!out[hit[0]]?hit[0]:k;
+    out[key]=v||out[key]||'';
+  }
+  return out;
+}
+db.students.forEach(s=>s.fields=normalize(s.fields));
+const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),undefined,{numeric:true});
+function order(a,b){
+  const byName=cmp(get(a,'name'),get(b,'name'));
+  return $('sort').value==='class'?cmp(a.fields.Course,b.fields.Course)||cmp(a.fields.Period,b.fields.Period)||byName:byName;
+}
+function demo(){
+  const list=['Avery Sample','Blake Testman','Casey Example','Devon Placeholder','Emery Mockett','Finley Trial','Gray Dummyson','Harper Fakely'].map((n,i)=>{
+    const [first,last]=n.split(' ');
+    return{id:'demo-'+i,fields:{'Student Name':n,Year:'2026-2027',Semester:'1',Course:i%2?'Chemistry':'Biology',Period:String(i%4+1),
+      'Student Email':first.toLowerCase()+'@example.com','Student Phone':'555-010'+i,'Parent/Guardian Name':'Jordan '+last,
+      'Parent/Guardian Email':last.toLowerCase()+'.family@example.com','Parent/Guardian Phone':'555-011'+i}};
+  });
+  merge(list);store();render();toast('Test class loaded');
+}
+function removeDemo(){
+  if(!confirm('Remove all test students and their records?'))return;
+  db.students=db.students.filter(s=>!s.id.startsWith('demo-'));
+  db.records=db.records.filter(r=>!String(r.studentId).startsWith('demo-'));
+  store();render();
+}
 
 function el(tag,text,click){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,2000)}
@@ -122,7 +162,7 @@ function get(s,kind){
   if(kind==='sEmail')return all(k=>/e-?mail/i.test(k)&&!par(k)).join('; ');
   if(kind==='pEmail')return all(k=>/e-?mail/i.test(k)&&par(k)).join('; ');
   if(kind==='parent')return all(k=>par(k)&&!/mail|phone|cell/i.test(k)).join(' ');
-  if(kind==='class')return all(k=>/class|course|period|section|block/i.test(k))[0]||'';
+  if(kind==='class')return s.fields.Course||'';
   const full=all(k=>!par(k)&&/^(student[ _]*)?(full[ _]*)?name$|^student$/i.test(k.trim()))[0];
   return full||all(k=>!par(k)&&/first/i.test(k)).concat(all(k=>!par(k)&&/last|surname/i.test(k))).join(' ')||s.fields[keys[0]]||'';
 }
@@ -146,6 +186,7 @@ function parse(text){
 function merge(list){
   const key=s=>(get(s,'name')+'|'+get(s,'class')).toLowerCase();
   list.forEach(n=>{
+    n.fields=normalize(n.fields);
     const old=db.students.find(s=>s.id===n.id||key(s)===key(n));
     if(old)Object.assign(old.fields,n.fields);else db.students.push({id:n.id||uid(),fields:n.fields});
   });
@@ -160,15 +201,22 @@ function importText(text){
 
 function render(){
   const sel=$('student'),keep=sel.value;
-  db.students.sort((a,b)=>get(a,'name').localeCompare(get(b,'name')));
+  db.students.sort(order);
   sel.replaceChildren(new Option('Select a student',''),...db.students.map(s=>new Option(get(s,'name')+(get(s,'class')?' ('+get(s,'class')+')':''),s.id)));
   sel.value=db.students.some(s=>s.id===keep)?keep:'';
-  const head=el('tr');['Student','Class','Student email','Parent email',''].forEach(h=>head.append(el('th',h)));
+  for(const id of picked)if(!db.students.some(s=>s.id===id))picked.delete(id);
+  const box=(on,label,change)=>{const c=el('input');c.type='checkbox';c.checked=on;c.setAttribute('aria-label',label);c.onchange=()=>change(c.checked);return c};
+  const head=el('tr'),th=el('th');
+  th.append(box(db.students.length>0&&picked.size===db.students.length,'Select all',on=>{db.students.forEach(s=>on?picked.add(s.id):picked.delete(s.id));render()}));
+  head.append(th,...['Student','Year','Semester','Course','Period','Student email','Parent email',''].map(h=>el('th',h)));
   $('list').replaceChildren(head,...db.students.map(s=>{
-    const tr=el('tr');['name','class','sEmail','pEmail'].forEach(k=>tr.append(el('td',get(s,k))));
+    const tr=el('tr'),first=el('td');
+    first.append(box(picked.has(s.id),'Select '+get(s,'name'),on=>{on?picked.add(s.id):picked.delete(s.id);render()}));
+    tr.append(first,el('td',get(s,'name')),...['Year','Semester','Course','Period'].map(k=>el('td',s.fields[k])),el('td',get(s,'sEmail')),el('td',get(s,'pEmail')));
     const td=el('td');td.append(el('button','Edit',()=>edit(s)),el('button','Delete',()=>{if(confirm('Delete this contact? Saved records stay.')){db.students=db.students.filter(x=>x!==s);store();render()}}));
     tr.append(td);return tr;
   }));
+  $('count').textContent=picked.size+' selected';
   $('templates').replaceChildren(...db.templates.map((t,i)=>{
     const d=el('div');d.className='tpl';
     const x=el('button','×',()=>{if(confirm('Delete this template?')){db.templates.splice(i,1);store();render()}});
@@ -185,7 +233,7 @@ function showStudent(){
 function edit(s){
   editing=s;
   const fields=s?s.fields:{};
-  const keys=[...new Set([...(db.students.length?db.students.flatMap(x=>Object.keys(x.fields)):COLS),...Object.keys(fields)])];
+  const keys=[...new Set([...COLS.filter((c,i)=>i<5||!db.students.length),...db.students.flatMap(x=>Object.keys(x.fields)),...Object.keys(fields)])];
   $('fields').replaceChildren(...keys.map(k=>{
     const l=el('label',k),i=el('input');l.className='row';i.className='grow';i.name=k;i.value=fields[k]||'';l.append(i);return l;
   }));
@@ -208,11 +256,13 @@ async function copy(text){
   toast('Copied');
 }
 const FORM=['subject','message','present','answered','notes'];
-const LABELS={student:'Student',cls:'Class',studentEmail:'Student email',parentEmail:'Parent/guardian email',subject:'Subject',message:'Message',present:'Who was present',answered:'Answered',notes:'Notes'};
+const LABELS={student:'Student',year:'Year',semester:'Semester',cls:'Course',period:'Period',studentEmail:'Student email',parentEmail:'Parent/guardian email',subject:'Subject',message:'Message',present:'Who was present',answered:'Answered',notes:'Notes'};
 const describe=r=>Object.keys(LABELS).filter(k=>r[k]).map(k=>LABELS[k]+': '+r[k]).join('\n');
 function showRecords(){
   const q=$('search').value.toLowerCase();
   const found=db.records.filter(r=>(r.type+' '+describe(r)).toLowerCase().includes(q)).reverse();
+  const by=$('recordSort').value;
+  if(by!=='new')found.sort((a,b)=>(by==='class'?cmp(a.cls,b.cls)||cmp(a.period,b.period):0)||cmp(a.student,b.student));
   $('recordList').replaceChildren(...found.map(r=>{
     const s=el('section');
     s.append(el('h2',r.type+', '+r.student+', '+new Date(r.timestamp).toLocaleString()),el('pre',describe(r)),
@@ -250,7 +300,7 @@ $('copyAll').onclick=()=>{
 $('save').onclick=()=>{
   const s=current();if(!s)return toast('Select a student first');
   const type=$('type').value,use=type==='Email'?['subject','message','notes']:['present','answered','notes'];
-  const r={id:uid(),timestamp:new Date().toISOString(),type,teacher:db.teacher,studentId:s.id,student:get(s,'name'),cls:get(s,'class')};
+  const r={id:uid(),timestamp:new Date().toISOString(),type,teacher:db.teacher,studentId:s.id,student:get(s,'name'),cls:get(s,'class'),year:s.fields.Year,semester:s.fields.Semester,period:s.fields.Period};
   if(type==='Email')Object.assign(r,{studentEmail:get(s,'sEmail'),parentEmail:get(s,'pEmail')});
   use.forEach(f=>r[f]=$(f).value);
   db.records.push(r);store();FORM.forEach(f=>$(f).value='');showRecords();toast('Record saved');
@@ -284,6 +334,17 @@ $('saveContacts').onclick=()=>download('student_contacts',{students:db.students}
 $('download').onclick=()=>download('student_parent_communication_log',{records:db.records});
 $('backup').onclick=()=>download('communication_log_backup',db);
 $('search').oninput=showRecords;
+$('recordSort').onchange=showRecords;
+['sort','sort2'].forEach(id=>$(id).onchange=e=>{$('sort').value=$('sort2').value=e.target.value;render()});
+$('demo').onclick=demo;
+$('removeDemo').onclick=removeDemo;
+$('bulk').onclick=()=>{
+  const field=$('bulkField').value,value=$('bulkValue').value.trim();
+  if(!picked.size)return toast('Select students first');
+  if(!confirm((value?'Set '+field+' to "'+value+'"':'Clear '+field)+' for '+picked.size+' students?'))return;
+  db.students.forEach(s=>{if(picked.has(s.id))s.fields[field]=value});
+  $('editor').hidden=true;store();render();toast('Updated');
+};
 render();
 </script>
 </body>

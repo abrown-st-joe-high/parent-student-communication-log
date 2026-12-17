@@ -38,6 +38,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <button data-tab="log" class="on">New record</button>
 <button data-tab="contacts">Contacts</button>
 <button data-tab="records">Records</button>
+<button data-tab="pms">PMs</button>
 <label class="grow">Teacher name <input id="teacher"></label>
 </nav>
 </header>
@@ -55,8 +56,12 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <div class="row"><span class="grow">Student email: <b id="sEmail"></b></span><button data-copy="sEmail">Copy</button></div>
 <div class="row"><span class="grow">Parent/guardian email: <b id="pEmail"></b></span><button data-copy="pEmail">Copy</button></div>
 <div class="row"><input id="subject" class="grow" placeholder="Subject line" aria-label="Subject line"><button data-copy="subject">Copy</button></div>
-<textarea id="message" rows="9" placeholder="Message" aria-label="Message"></textarea>
-<div class="row"><button data-copy="message">Copy message</button></div>
+<label>Greeting<textarea id="greeting" rows="2"></textarea></label>
+<label>Reason<textarea id="reason" rows="5"></textarea></label>
+<label>Closing<textarea id="closing" rows="3"></textarea></label>
+<h2>Preview</h2>
+<pre id="preview"></pre>
+<div class="row"><button id="emailOnly">Copy email only</button></div>
 </section>
 <section id="callBox" hidden>
 <div id="phones"></div>
@@ -64,6 +69,12 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <label>Answered <select id="answered"><option></option><option>Yes</option><option>No</option><option>Left message</option></select></label></div>
 </section>
 <section>
+<div class="row" role="radiogroup" aria-label="Action">
+<label><input type="radio" name="action" value="No action" checked> No action</label>
+<label><input type="radio" name="action" value="PM detention"> PM detention</label>
+<label><input type="radio" name="action" value="Disciplinary referral"> Disciplinary referral</label></div>
+<div id="pmOptions" hidden><label>Number of PMs <select id="pmCount"><option>1</option><option>3</option></select></label>
+<div id="pmServed"></div><small>Leave a date blank if not yet served.</small></div>
 <h2>Notes</h2>
 <textarea id="notes" rows="4" aria-label="Notes"></textarea>
 <div class="row"><button data-copy="notes">Copy notes</button><button id="copyAll">Copy all</button><button id="save" class="main">Save record</button></div>
@@ -71,7 +82,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 </div>
 <aside><section>
 <h2>Insert template</h2>
-<div class="row"><select id="target" class="wide" aria-label="Insert into"><option value="message">Into message</option><option value="subject">Into subject</option><option value="notes">Into notes</option></select></div>
+<div class="row"><select id="target" class="wide" aria-label="Insert into"><option value="greeting">Into greeting</option><option value="reason">Into reason</option><option value="closing">Into closing</option><option value="subject">Into subject</option><option value="notes">Into notes</option></select></div>
 <div id="templates"></div>
 <textarea id="newTpl" rows="3" placeholder="New template" aria-label="New template"></textarea>
 <small>Fill-ins: __student_name__, __class__, __teacher_name__, __parent_name__</small>
@@ -92,7 +103,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <section>
 <div class="row"><label>Sort by <select id="sort2"><option value="name">Student</option><option value="class">Class</option></select></label>
 <button id="demo">Load test class</button><button id="removeDemo">Remove test data</button></div>
-<div class="row"><b id="count"></b><select id="bulkField" aria-label="Field to set"><option>Year</option><option>Semester</option><option>Course</option><option>Period</option></select>
+<div class="row"><b id="count"></b><small>Shift-click selects a range.</small><select id="bulkField" aria-label="Field to set"><option>Year</option><option>Semester</option><option>Course</option><option>Period</option></select>
 <input id="bulkValue" class="grow" placeholder="New value" aria-label="New value"><button id="bulk" class="main">Set for selected</button></div>
 <div class="scroll"><table id="list"></table></div>
 </section>
@@ -101,6 +112,10 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <div id="records" hidden>
 <section><div class="row"><input id="search" class="grow" placeholder="Search records" aria-label="Search records"><label>Sort by <select id="recordSort"><option value="new">Newest</option><option value="name">Student</option><option value="class">Class</option></select></label><button id="download" class="main">Download records</button></div></section>
 <div id="recordList"></div>
+</div>
+<div id="pms" hidden>
+<section><div class="row"><label>Show <select id="pmView"><option value="open">Outstanding PMs</option><option value="all">All PMs</option></select></label><b id="pmTotal"></b></div></section>
+<div id="pmList"></div>
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -116,6 +131,7 @@ let db={teacher:'',students:[],records:[],templates:[
 try{Object.assign(db,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let editing=null;
 const picked=new Set();
+let anchor=null;
 const NAMES=[['Year',/^(school[ _]*)?year$/i],['Semester',/^(semester|term)$/i],['Course',/^(course|class)([ _]*name)?$/i],['Period',/^(period|block|section|hour)$/i]];
 // Rename alternate headers (such as Class or Term) to the standard four
 function normalize(f){
@@ -205,13 +221,17 @@ function render(){
   sel.replaceChildren(new Option('Select a student',''),...db.students.map(s=>new Option(get(s,'name')+(get(s,'class')?' ('+get(s,'class')+')':''),s.id)));
   sel.value=db.students.some(s=>s.id===keep)?keep:'';
   for(const id of picked)if(!db.students.some(s=>s.id===id))picked.delete(id);
-  const box=(on,label,change)=>{const c=el('input');c.type='checkbox';c.checked=on;c.setAttribute('aria-label',label);c.onchange=()=>change(c.checked);return c};
+  const box=(on,label,change)=>{const c=el('input');c.type='checkbox';c.checked=on;c.setAttribute('aria-label',label);c.onclick=e=>change(c.checked,e.shiftKey);return c};
   const head=el('tr'),th=el('th');
   th.append(box(db.students.length>0&&picked.size===db.students.length,'Select all',on=>{db.students.forEach(s=>on?picked.add(s.id):picked.delete(s.id));render()}));
   head.append(th,...['Student','Year','Semester','Course','Period','Student email','Parent email',''].map(h=>el('th',h)));
   $('list').replaceChildren(head,...db.students.map(s=>{
     const tr=el('tr'),first=el('td');
-    first.append(box(picked.has(s.id),'Select '+get(s,'name'),on=>{on?picked.add(s.id):picked.delete(s.id);render()}));
+    first.append(box(picked.has(s.id),'Select '+get(s,'name'),(on,shift)=>{
+      const ids=db.students.map(x=>x.id),to=ids.indexOf(s.id),from=shift&&ids.includes(anchor)?ids.indexOf(anchor):to;
+      ids.slice(Math.min(from,to),Math.max(from,to)+1).forEach(id=>on?picked.add(id):picked.delete(id));
+      anchor=s.id;render();
+    }));
     tr.append(first,el('td',get(s,'name')),...['Year','Semester','Course','Period'].map(k=>el('td',s.fields[k])),el('td',get(s,'sEmail')),el('td',get(s,'pEmail')));
     const td=el('td');td.append(el('button','Edit',()=>edit(s)),el('button','Delete',()=>{if(confirm('Delete this contact? Saved records stay.')){db.students=db.students.filter(x=>x!==s);store();render()}}));
     tr.append(td);return tr;
@@ -228,6 +248,7 @@ function render(){
 function showStudent(){
   const s=current();
   $('sEmail').textContent=get(s,'sEmail');$('pEmail').textContent=get(s,'pEmail');
+  preview();
   $('phones').textContent=s?Object.entries(s.fields).filter(([k,v])=>/phone|cell/i.test(k)&&v).map(([k,v])=>k+': '+v).join(' | '):'';
 }
 function edit(s){
@@ -239,15 +260,58 @@ function edit(s){
   }));
   $('editor').hidden=false;$('editor').scrollIntoView();
 }
-function insert(t){
+function fill(t){
   const s=current();
-  if(!s&&/__(student|class|parent)/.test(t))return toast('Select a student first');
-  const v={student_name:get(s,'name'),class:get(s,'class')||'class',teacher_name:db.teacher||'__teacher_name__',parent_name:get(s,'parent')||'parent/guardian'};
-  const out=t.replace(/__(student_name|class|teacher_name|parent_name)__/g,(m,k)=>v[k]);
-  const box=$($('type').value==='Email'?$('target').value:'notes');
+  const v={student_name:get(s,'name'),class:get(s,'class'),teacher_name:db.teacher,parent_name:get(s,'parent')};
+  return t.replace(/__(student_name|class|teacher_name|parent_name)__/g,(m,k)=>v[k]||m);
+}
+const body=()=>['greeting','reason','closing'].map(id=>fill($(id).value).trim()).filter(Boolean).join('\n\n');
+function preview(){$('preview').textContent='Subject: '+fill($('subject').value)+'\n\n'+body()}
+function insert(t){
+  const email=$('type').value==='Email';
+  const box=$(email?$('target').value:'notes');
+  const out=box.id==='notes'?fill(t):t;
   const a=box.selectionStart,before=box.value.slice(0,a);
   const gap=before&&!/\s$/.test(before)?' ':'';
-  box.setRangeText(gap+out,a,box.selectionEnd,'end');box.focus();
+  box.setRangeText(gap+out,a,box.selectionEnd,'end');box.focus();preview();
+}
+// Date and time inputs, one for each assigned PM
+function servedInputs(holder,count,values){
+  holder.replaceChildren(...Array.from({length:count},(_,i)=>{
+    const l=el('label','PM '+(i+1)+' served '),x=el('input');
+    x.type='datetime-local';x.value=values[i]||'';l.className='row';l.append(x);return l;
+  }));
+}
+const readServed=holder=>[...holder.querySelectorAll('input')].map(x=>x.value);
+const served=r=>(r.served||[]).filter(Boolean).length;
+const action=()=>document.querySelector('[name=action]:checked').value;
+function resetAction(){
+  document.querySelector('[name=action]').checked=true;
+  $('pmOptions').hidden=true;$('pmCount').value='1';servedInputs($('pmServed'),1,[]);
+}
+function showPMs(){
+  const all=db.records.filter(r=>r.action==='PM detention');
+  const open=all.filter(r=>served(r)<r.pmCount);
+  $('pmTotal').textContent=open.reduce((n,r)=>n+r.pmCount-served(r),0)+' PMs outstanding';
+  const list=$('pmView').value==='open'?open:all;
+  $('pmList').replaceChildren(...list.map(r=>{
+    const card=el('section'),count=el('select'),times=el('div'),why=el('textarea'),note=el('textarea');
+    count.append(new Option('1'),new Option('3'));count.value=r.pmCount;
+    count.onchange=()=>servedInputs(times,+count.value,readServed(times));
+    servedInputs(times,r.pmCount,r.served||[]);
+    why.value=r.reason||'';note.value=r.notes||'';
+    const label=(t,x)=>{const l=el('label',t);l.className='row';l.append(x);return l};
+    card.append(el('h2',r.student+(r.cls?' ('+r.cls+')':'')),
+      el('p','Assigned '+new Date(r.timestamp).toLocaleString()+', '+served(r)+' of '+r.pmCount+' served'),
+      label('Number of PMs ',count),times,label('Reason',why),label('Notes',note),
+      el('button','Save changes',()=>{
+        Object.assign(r,{pmCount:+count.value,served:readServed(times),reason:why.value,notes:note.value,edited:new Date().toISOString()});
+        store();showRecords();toast('PM updated');
+      }),
+      el('button','Remove PM',()=>{if(confirm('Remove the PM from this record? The communication record stays.')){r.action='No action';delete r.pmCount;delete r.served;store();showRecords()}}));
+    return card;
+  }));
+  if(!list.length)$('pmList').append(el('p','No PMs to show.'));
 }
 async function copy(text){
   if(!text)return toast('Nothing to copy');
@@ -255,9 +319,12 @@ async function copy(text){
   catch(e){const t=el('textarea');t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}
   toast('Copied');
 }
-const FORM=['subject','message','present','answered','notes'];
-const LABELS={student:'Student',year:'Year',semester:'Semester',cls:'Course',period:'Period',studentEmail:'Student email',parentEmail:'Parent/guardian email',subject:'Subject',message:'Message',present:'Who was present',answered:'Answered',notes:'Notes'};
-const describe=r=>Object.keys(LABELS).filter(k=>r[k]).map(k=>LABELS[k]+': '+r[k]).join('\n');
+const FORM=['subject','greeting','reason','closing','present','answered','notes'];
+const LABELS={student:'Student',year:'Year',semester:'Semester',cls:'Course',period:'Period',studentEmail:'Student email',parentEmail:'Parent/guardian email',subject:'Subject',reason:'Reason',message:'Message',action:'Action',pmCount:'PMs assigned',servedText:'PMs served',present:'Who was present',answered:'Answered',notes:'Notes'};
+const describe=r=>{
+  const v={...r,servedText:(r.served||[]).filter(Boolean).map(t=>new Date(t).toLocaleString()).join('; ')};
+  return Object.keys(LABELS).filter(k=>v[k]).map(k=>LABELS[k]+': '+v[k]).join('\n');
+};
 function showRecords(){
   const q=$('search').value.toLowerCase();
   const found=db.records.filter(r=>(r.type+' '+describe(r)).toLowerCase().includes(q)).reverse();
@@ -270,6 +337,7 @@ function showRecords(){
       el('button','Delete',()=>{if(confirm('Delete this record?')){db.records=db.records.filter(x=>x!==r);store();showRecords()}}));
     return s;
   }));
+  showPMs();
   if(!found.length)$('recordList').append(el('p','No records to show.'));
 }
 function download(name,data){
@@ -282,28 +350,31 @@ function download(name,data){
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-tab]').forEach(x=>{x.classList.toggle('on',x===b);$(x.dataset.tab).hidden=x!==b});
 });
-document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{const e=$(b.dataset.copy);copy(e.value??e.textContent)});
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{const e=$(b.dataset.copy);copy(fill(e.value??e.textContent))});
 $('teacher').value=db.teacher;
-$('teacher').oninput=e=>{db.teacher=e.target.value;store()};
+$('teacher').oninput=e=>{db.teacher=e.target.value;store();preview()};
 let last='';
 $('student').onchange=()=>{
-  if(FORM.some(f=>$(f).value)&&!confirm('Changing students clears the unsaved text. Continue?'))return $('student').value=last;
-  FORM.forEach(f=>$(f).value='');last=$('student').value;showStudent();
+  if((FORM.some(f=>$(f).value)||action()!=='No action')&&!confirm('Changing students clears the unsaved text. Continue?'))return $('student').value=last;
+  FORM.forEach(f=>$(f).value='');resetAction();last=$('student').value;showStudent();
 };
 $('type').onchange=()=>{const email=$('type').value==='Email';$('emailBox').hidden=!email;$('callBox').hidden=email};
 $('copyAll').onclick=()=>{
-  const lines=[['Student email',$('sEmail').textContent],['Parent/guardian email',$('pEmail').textContent],['Subject',$('subject').value]];
+  const lines=[['Student email',$('sEmail').textContent],['Parent/guardian email',$('pEmail').textContent],['Subject',fill($('subject').value)]];
   const call=[['Who was present',$('present').value],['Answered',$('answered').value]];
   const top=($('type').value==='Email'?lines:call).map(([k,v])=>k+': '+v).join('\n');
-  copy(top+($('type').value==='Email'?'\n\n'+$('message').value:'')+'\n\nNotes: '+$('notes').value);
+  copy(top+($('type').value==='Email'?'\n\n'+body():'')+'\n\nNotes: '+$('notes').value);
 };
 $('save').onclick=()=>{
   const s=current();if(!s)return toast('Select a student first');
-  const type=$('type').value,use=type==='Email'?['subject','message','notes']:['present','answered','notes'];
+  const type=$('type').value,use=type==='Email'?['subject','reason','notes']:['present','answered','notes'];
   const r={id:uid(),timestamp:new Date().toISOString(),type,teacher:db.teacher,studentId:s.id,student:get(s,'name'),cls:get(s,'class'),year:s.fields.Year,semester:s.fields.Semester,period:s.fields.Period};
   if(type==='Email')Object.assign(r,{studentEmail:get(s,'sEmail'),parentEmail:get(s,'pEmail')});
-  use.forEach(f=>r[f]=$(f).value);
-  db.records.push(r);store();FORM.forEach(f=>$(f).value='');showRecords();toast('Record saved');
+  use.forEach(f=>r[f]=fill($(f).value));
+  if(type==='Email')r.message=body();
+  r.action=action();
+  if(r.action==='PM detention'){r.pmCount=+$('pmCount').value;r.served=readServed($('pmServed'))}
+  db.records.push(r);store();FORM.forEach(f=>$(f).value='');resetAction();preview();showRecords();toast('Record saved');
 };
 $('addTpl').onclick=()=>{const t=$('newTpl').value.trim();if(t){db.templates.push(t);$('newTpl').value='';store();render()}};
 $('importPaste').onclick=()=>{importText($('paste').value);$('paste').value=''};
@@ -334,6 +405,12 @@ $('saveContacts').onclick=()=>download('student_contacts',{students:db.students}
 $('download').onclick=()=>download('student_parent_communication_log',{records:db.records});
 $('backup').onclick=()=>download('communication_log_backup',db);
 $('search').oninput=showRecords;
+['subject','greeting','reason','closing'].forEach(id=>$(id).oninput=preview);
+$('emailOnly').onclick=()=>copy(body());
+document.querySelectorAll('[name=action]').forEach(x=>x.onchange=()=>$('pmOptions').hidden=action()!=='PM detention');
+$('pmCount').onchange=()=>servedInputs($('pmServed'),+$('pmCount').value,readServed($('pmServed')));
+$('pmView').onchange=showPMs;
+resetAction();
 $('recordSort').onchange=showRecords;
 ['sort','sort2'].forEach(id=>$(id).onchange=e=>{$('sort').value=$('sort2').value=e.target.value;render()});
 $('demo').onclick=demo;

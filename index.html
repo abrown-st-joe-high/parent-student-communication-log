@@ -89,6 +89,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <div class="row"><button id="addTpl">Add template</button></div>
 </section></aside>
 </div>
+<section id="info" hidden><h2>Contact information</h2><div class="scroll"><table id="infoTable"></table></div></section>
 </div>
 
 <div id="contacts" hidden>
@@ -101,8 +102,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 </section>
 <section id="editor" hidden><h2>Edit contact</h2><div id="fields"></div><div class="row"><button id="saveEdit" class="main">Save contact</button><button id="cancel">Cancel</button></div></section>
 <section>
-<div class="row"><label>Sort by <select id="sort2"><option value="name">Student</option><option value="class">Class</option></select></label>
-<button id="demo">Load test class</button><button id="removeDemo">Remove test data</button></div>
+<div class="row"><button id="demo">Load test data</button><button id="removeDemo">Remove test data</button></div>
 <div class="row"><b id="count"></b><small>Shift-click selects a range.</small><select id="bulkField" aria-label="Field to set"><option>Year</option><option>Semester</option><option>Course</option><option>Period</option></select>
 <input id="bulkValue" class="grow" placeholder="New value" aria-label="New value"><button id="bulk" class="main">Set for selected</button></div>
 <div class="scroll"><table id="list"></table></div>
@@ -123,7 +123,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 const $=id=>document.getElementById(id);
 const KEY='commLog.v1';
 const PG='Parent/Guardian',AD='Additional Parent/Guardian';
-const COLS=['Timestamp','Email Address','First name','Preferred name','Last name','Period','Student email',
+const COLS=['Timestamp','First name','Preferred name','Last name','Period','Student email',
 PG+' email',PG+' First Name',PG+' Last name',PG+' preferred way to be addressed',PG+' Phone number',
 AD+' email',AD+' First Name',AD+' Last name',AD+' preferred way to be addressed',AD+' Phone number',
 'Where are you from?','What are some interests or hobbies you have outside of class?','What is your favorite color?',
@@ -138,6 +138,8 @@ let editing=null;
 const picked=new Set();
 let anchor=null;
 let lastBox='greeting';
+let col='name',dir=1;
+const value=(x,k)=>['Year','Semester','Course','Period'].includes(k)?x.fields[k]:get(x,k);
 function editRecord(r,card){
   const inputs={};
   const label=(t,x)=>{const l=el('label',t);l.className='row';x.classList.add('grow');l.append(x);return l};
@@ -166,15 +168,19 @@ const NAMES=[['Year',/^(school[ _]*)?year$/i],['Semester',/^(semester|term)$/i],
 const plain=k=>k.replace(/\(.*?\)/g,'').replace(/\s+/g,' ').trim().toLowerCase();
 function normalize(f){
   const out={};
+  let general='';
   const put=(k,v)=>out[k]=v||out[k]||'';
   const split=(v,first,last)=>{const w=v.trim().split(/\s+/);put(last,w.length>1?w.pop():'');put(first,w.join(' '))};
   for(const[k,v]of Object.entries(f)){
     const p=plain(k),hit=NAMES.find(n=>n[1].test(p));
-    if(p==='student name')split(v,'First name','Last name');
+    if(p==='student phone')continue;
+    if(p==='email address')general=v;
+    else if(p==='student name')split(v,'First name','Last name');
     else if(p==='parent/guardian name')split(v,PG+' First Name',PG+' Last name');
     else if(p==='parent/guardian phone')put(PG+' Phone number',v);
     else put(hit?hit[0]:COLS.find(c=>plain(c)===p)||k,v);
   }
+  if(general&&!out['Student email'])out['Student email']=general;
   return out;
 }
 db.students.forEach(s=>s.fields=normalize(s.fields));
@@ -184,13 +190,42 @@ function order(a,b){
   return $('sort').value==='class'?cmp(a.fields.Course,b.fields.Course)||cmp(a.fields.Period,b.fields.Period)||byName:byName;
 }
 function demo(){
-  const list=['Avery Sample','Blake Testman','Casey Example','Devon Placeholder','Emery Mockett','Finley Trial','Gray Dummyson','Harper Fakely'].map((n,i)=>{
-    const [first,last]=n.split(' ');
-    return{id:'demo-'+i,fields:{'Student Name':n,Year:'2026-2027',Semester:'1',Course:i%2?'Chemistry':'Biology',Period:String(i%4+1),
-      'Student Email':first.toLowerCase()+'@example.com','Student Phone':'555-010'+i,'Parent/Guardian Name':'Jordan '+last,'Parent/Guardian preferred way to be addressed':'Mx. '+last,
-      'Parent/Guardian Email':last.toLowerCase()+'.family@example.com','Parent/Guardian Phone':'555-011'+i}};
-  });
-  merge(list);store();render();toast('Test class loaded');
+  const rows=[['Avery','Ave','Sample','Riley','Dr.','South Bend','Robotics and soccer','Green'],
+    ['Blake','','Testman','Morgan','Mr.','Chicago','Drawing','Blue'],
+    ['Casey','Case','Example','Taylor','Ms.','Toledo','Baking','Purple'],
+    ['Devon','','Placeholder','Quinn','Mx.','Gary','Chess','Black'],
+    ['Emery','Em','Mockett','Reese','Mrs.','Detroit','Swimming','Teal'],
+    ['Finley','Fin','Trial','Jamie','Mr.','Elkhart','Guitar','Red'],
+    ['Gray','','Dummyson','Rowan','Ms.','Fort Wayne','Video games','Orange'],
+    ['Harper','','Fakely','Sage','Dr.','Mishawaka','Reading','Yellow']];
+  merge(rows.map(([first,nick,last,parent,title,from,hobby,color],i)=>{
+    const f={Timestamp:'8/'+(10+i)+'/2026 09:00:00','First name':first,'Preferred name':nick,'Last name':last,Year:'2026-2027',Semester:'1',
+      Course:i%2?'Chemistry':'Biology',Period:String(i%4+1),'Student email':first.toLowerCase()+'@example.com',
+      'Where are you from?':from,'What are some interests or hobbies you have outside of class?':hobby,'What is your favorite color?':color,
+      'Anything else you would like to share that would help me support you as your teacher?':i%3?'No':'A front-row seat helps.'};
+    const adult=(prefix,name,t,n)=>Object.assign(f,{[prefix+' email']:name.toLowerCase()+'.'+last.toLowerCase()+'@example.com',[prefix+' First Name']:name,
+      [prefix+' Last name']:last,[prefix+' preferred way to be addressed']:t+' '+last,[prefix+' Phone number']:'555-01'+n+i});
+    adult(PG,parent,title,1);
+    if(i%2===0)adult(AD,'Jordan','Mx.',2);
+    return{id:'demo-'+i,fields:f};
+  }));
+  const make=(n,who,day,type,extra)=>{
+    const x=db.students.find(y=>y.id==='demo-'+who);
+    const email=type==='Email'?{studentEmail:get(x,'sEmail'),parentEmail:get(x,'pEmail')}:{};
+    return{id:'demo-r'+n,timestamp:new Date(2026,11,day,15,30).toISOString(),type,teacher:db.teacher,studentId:x.id,student:get(x,'name'),cls:x.fields.Course,
+      year:x.fields.Year,semester:x.fields.Semester,period:x.fields.Period,action:'No action',...email,...extra};
+  };
+  const mail=(subject,reason)=>({subject,reason,message:'Good afternoon!\n\n'+reason+'\n\nThank you!'});
+  db.records=db.records.filter(r=>!String(r.id).startsWith('demo-r')).concat(
+    make(0,0,2,'Email',mail('Great lab work','Avery led the lab group very well today.')),
+    make(1,1,4,'Phone call',{present:'Mr. Testman',answered:'Yes',notes:'Discussed missing homework.'}),
+    make(2,2,7,'Email',{...mail('Tardiness','Casey has arrived late three times.'),action:'PM detention',pmCount:1,served:['']}),
+    make(3,3,9,'Meeting',{present:'Mx. Placeholder, Devon',notes:'Agreed on a phone expectation plan.',action:'PM detention',pmCount:3,served:['2026-12-11T15:15','','']}),
+    make(4,4,10,'Phone call',{present:'',answered:'Left message',notes:'Asked for a return call.'}),
+    make(5,5,11,'Email',{...mail('Lab safety','Fin removed safety goggles during a lab.'),action:'PM detention',pmCount:1,served:['2026-12-14T15:15']}),
+    make(6,6,15,'Meeting',{present:'Ms. Dummyson, assistant principal',notes:'Reviewed repeated disruptions.',action:'Disciplinary referral'})
+  ).sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
+  store();render();toast('Test data loaded');
 }
 function removeDemo(){
   if(!confirm('Remove all test students and their records?'))return;
@@ -210,11 +245,11 @@ function get(s,kind){
   const keys=Object.keys(s.fields), par=k=>/parent|guardian/i.test(k);
   const f=s.fields,join=(...k)=>k.map(x=>f[x]).filter(Boolean).join(' ');
   const emails=list=>[...new Set(list.map(k=>f[k]).filter(Boolean))].join('; ');
-  if(kind==='sEmail')return f['Student email']||f['Email Address']||'';
+  if(kind==='sEmail')return f['Student email']||'';
   if(kind==='pEmail')return emails(keys.filter(k=>par(k)&&/e-?mail/i.test(k)));
   if(kind==='parent')return f[PG+' preferred way to be addressed']||join(PG+' First Name',PG+' Last name');
   if(kind==='class')return f.Course||'';
-  return [f['Preferred name']||f['First name'],f['Last name']].filter(Boolean).join(' ')||f['Email Address']||f['Student email']||'';
+  return [f['Preferred name']||f['First name'],f['Last name']].filter(Boolean).join(' ')||f['Student email']||'';
 }
 const current=()=>db.students.find(s=>s.id===$('student').value);
 
@@ -245,7 +280,7 @@ function merge(list){
 function importText(text){
   const rows=parse(text);
   if(!rows.length)return toast('Nothing to import');
-  const header=rows[0].some(c=>c.includes('@'))?COLS:rows.shift().map((h,i)=>h.trim()||'Column '+(i+1));
+  const header=rows[0].some(c=>c.includes('@'))?[COLS[0],'Email Address',...COLS.slice(1)]:rows.shift().map((h,i)=>h.trim()||'Column '+(i+1));
   merge(rows.map(r=>({fields:Object.fromEntries(header.map((h,i)=>[h,(r[i]||'').trim()]))})));
   store();render();toast(rows.length+' rows imported');
 }
@@ -259,11 +294,18 @@ function render(){
   const box=(on,label,change)=>{const c=el('input');c.type='checkbox';c.checked=on;c.setAttribute('aria-label',label);c.onclick=e=>change(c.checked,e.shiftKey);return c};
   const head=el('tr'),th=el('th');
   th.append(box(db.students.length>0&&picked.size===db.students.length,'Select all',on=>{db.students.forEach(s=>on?picked.add(s.id):picked.delete(s.id));render()}));
-  head.append(th,...['Student','Year','Semester','Course','Period','Student email','Parent email',''].map(h=>el('th',h)));
-  $('list').replaceChildren(head,...db.students.map(s=>{
+  head.append(th);
+  [['Student','name'],['Year','Year'],['Semester','Semester'],['Course','Course'],['Period','Period'],['Student email','sEmail'],['Parent email','pEmail']].forEach(([t,k])=>{
+    const h=el('th');
+    h.append(el('button',t+(col===k?(dir>0?' ▲':' ▼'):''),()=>{dir=col===k?-dir:1;col=k;render()}));
+    head.append(h);
+  });
+  head.append(el('th'));
+  const shown=[...db.students].sort((a,b)=>dir*cmp(value(a,col),value(b,col))||cmp(get(a,'name'),get(b,'name')));
+  $('list').replaceChildren(head,...shown.map(s=>{
     const tr=el('tr'),first=el('td');
     first.append(box(picked.has(s.id),'Select '+get(s,'name'),(on,shift)=>{
-      const ids=db.students.map(x=>x.id),to=ids.indexOf(s.id),from=shift&&ids.includes(anchor)?ids.indexOf(anchor):to;
+      const ids=shown.map(x=>x.id),to=ids.indexOf(s.id),from=shift&&ids.includes(anchor)?ids.indexOf(anchor):to;
       ids.slice(Math.min(from,to),Math.max(from,to)+1).forEach(id=>on?picked.add(id):picked.delete(id));
       anchor=s.id;render();
     }));
@@ -284,6 +326,10 @@ function showStudent(){
   const s=current();
   $('sEmail').textContent=get(s,'sEmail');$('pEmail').textContent=get(s,'pEmail');
   preview();
+  $('info').hidden=!s;
+  $('infoTable').replaceChildren(...(s?[...new Set([...COLS,...Object.keys(s.fields)])]:[]).map(k=>{
+    const tr=el('tr');tr.append(el('th',k),el('td',s.fields[k]||'—'));return tr;
+  }));
   $('phones').textContent=s?Object.entries(s.fields).filter(([k,v])=>/phone|cell/i.test(k)&&v).map(([k,v])=>k+': '+v).join(' | '):'';
 }
 function edit(s){
@@ -451,7 +497,7 @@ $('pmView').onchange=showPMs;
 ['subject','greeting','reason','closing','notes'].forEach(id=>$(id).onfocus=()=>lastBox=id);
 resetAction();
 $('recordSort').onchange=showRecords;
-['sort','sort2'].forEach(id=>$(id).onchange=e=>{$('sort').value=$('sort2').value=e.target.value;render()});
+$('sort').onchange=render;
 $('demo').onclick=demo;
 $('removeDemo').onclick=removeDemo;
 $('bulk').onclick=()=>{

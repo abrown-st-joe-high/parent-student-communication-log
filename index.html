@@ -82,7 +82,7 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 </div>
 <aside><section>
 <h2>Insert template</h2>
-<div class="row"><select id="target" class="wide" aria-label="Insert into"><option value="greeting">Into greeting</option><option value="reason">Into reason</option><option value="closing">Into closing</option><option value="subject">Into subject</option><option value="notes">Into notes</option></select></div>
+<div class="row"><select id="target" class="wide" aria-label="Insert into"><option value="last">Into last selected box</option><option value="greeting">Into greeting</option><option value="reason">Into reason</option><option value="closing">Into closing</option><option value="subject">Into subject</option><option value="notes">Into notes</option></select></div>
 <div id="templates"></div>
 <textarea id="newTpl" rows="3" placeholder="New template" aria-label="New template"></textarea>
 <small>Fill-ins: __student_name__, __class__, __teacher_name__, __parent_name__</small>
@@ -122,7 +122,12 @@ pre{white-space:pre-wrap;font:inherit;margin:4px 0}
 <script>
 const $=id=>document.getElementById(id);
 const KEY='commLog.v1';
-const COLS=['Student Name','Year','Semester','Course','Period','Student Email','Student Phone','Parent/Guardian Name','Parent/Guardian Email','Parent/Guardian Phone'];
+const PG='Parent/Guardian',AD='Additional Parent/Guardian';
+const COLS=['Timestamp','Email Address','First name','Preferred name','Last name','Period','Student email',
+PG+' email',PG+' First Name',PG+' Last name',PG+' preferred way to be addressed',PG+' Phone number',
+AD+' email',AD+' First Name',AD+' Last name',AD+' preferred way to be addressed',AD+' Phone number',
+'Where are you from?','What are some interests or hobbies you have outside of class?','What is your favorite color?',
+'Anything else you would like to share that would help me support you as your teacher?','Year','Semester','Course'];
 let db={teacher:'',students:[],records:[],templates:[
 'Good morning!','Good afternoon!',
 "This is __teacher_name__ from __student_name__'s __class__.",
@@ -132,14 +137,43 @@ try{Object.assign(db,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let editing=null;
 const picked=new Set();
 let anchor=null;
-const NAMES=[['Year',/^(school[ _]*)?year$/i],['Semester',/^(semester|term)$/i],['Course',/^(course|class)([ _]*name)?$/i],['Period',/^(period|block|section|hour)$/i]];
-// Rename alternate headers (such as Class or Term) to the standard four
+let lastBox='greeting';
+function editRecord(r,card){
+  const inputs={};
+  const label=(t,x)=>{const l=el('label',t);l.className='row';x.classList.add('grow');l.append(x);return l};
+  const pick=(opts,v)=>{const x=el('select');opts.forEach(o=>x.append(new Option(o)));x.value=v;return x};
+  card.replaceChildren(el('h2','Edit record: '+r.student));
+  (r.type==='Email'?['subject','message','reason','notes']:['present','answered','notes']).forEach(k=>{
+    const x=k==='answered'?pick(['','Yes','No','Left message'],r[k]||''):el(k==='subject'||k==='present'?'input':'textarea');
+    x.value=r[k]||'';if(k==='message')x.rows=7;
+    inputs[k]=x;card.append(label(LABELS[k]+' ',x));
+  });
+  const act=pick(['No action','PM detention','Disciplinary referral'],r.action||'No action');
+  const count=pick(['1','3'],r.pmCount||1),times=el('div'),pm=el('div');
+  servedInputs(times,+count.value,r.served||[]);
+  count.onchange=()=>servedInputs(times,+count.value,readServed(times));
+  pm.append(label('Number of PMs ',count),times);
+  act.onchange=()=>pm.hidden=act.value!=='PM detention';act.onchange();
+  card.append(label('Action ',act),pm,el('button','Save changes',()=>{
+    for(const k in inputs)r[k]=inputs[k].value;
+    r.action=act.value;
+    if(r.action==='PM detention'){r.pmCount=+count.value;r.served=readServed(times)}else{delete r.pmCount;delete r.served}
+    r.edited=new Date().toISOString();store();showRecords();toast('Record updated');
+  }),el('button','Cancel',showRecords));
+}
+const NAMES=[['Year',/^(school[ _]*)?year$/i],['Semester',/^(semester|term)$/i],['Course',/^(course|class)([ _]*name)?$/i],['Period',/^(class )?(period|block|section|hour)$/i]];
+// Match headers to the standard fields, ignoring case and notes in parentheses
+const plain=k=>k.replace(/\(.*?\)/g,'').replace(/\s+/g,' ').trim().toLowerCase();
 function normalize(f){
   const out={};
+  const put=(k,v)=>out[k]=v||out[k]||'';
+  const split=(v,first,last)=>{const w=v.trim().split(/\s+/);put(last,w.length>1?w.pop():'');put(first,w.join(' '))};
   for(const[k,v]of Object.entries(f)){
-    const hit=NAMES.find(n=>n[1].test(k.trim()));
-    const key=hit&&!out[hit[0]]?hit[0]:k;
-    out[key]=v||out[key]||'';
+    const p=plain(k),hit=NAMES.find(n=>n[1].test(p));
+    if(p==='student name')split(v,'First name','Last name');
+    else if(p==='parent/guardian name')split(v,PG+' First Name',PG+' Last name');
+    else if(p==='parent/guardian phone')put(PG+' Phone number',v);
+    else put(hit?hit[0]:COLS.find(c=>plain(c)===p)||k,v);
   }
   return out;
 }
@@ -153,7 +187,7 @@ function demo(){
   const list=['Avery Sample','Blake Testman','Casey Example','Devon Placeholder','Emery Mockett','Finley Trial','Gray Dummyson','Harper Fakely'].map((n,i)=>{
     const [first,last]=n.split(' ');
     return{id:'demo-'+i,fields:{'Student Name':n,Year:'2026-2027',Semester:'1',Course:i%2?'Chemistry':'Biology',Period:String(i%4+1),
-      'Student Email':first.toLowerCase()+'@example.com','Student Phone':'555-010'+i,'Parent/Guardian Name':'Jordan '+last,
+      'Student Email':first.toLowerCase()+'@example.com','Student Phone':'555-010'+i,'Parent/Guardian Name':'Jordan '+last,'Parent/Guardian preferred way to be addressed':'Mx. '+last,
       'Parent/Guardian Email':last.toLowerCase()+'.family@example.com','Parent/Guardian Phone':'555-011'+i}};
   });
   merge(list);store();render();toast('Test class loaded');
@@ -173,14 +207,14 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 // Match columns loosely, so different header spellings still work
 function get(s,kind){
   if(!s)return'';
-  const keys=Object.keys(s.fields), par=k=>/parent|guardian|mother|father|mom|dad/i.test(k);
-  const all=f=>keys.filter(f).map(k=>s.fields[k]).filter(Boolean);
-  if(kind==='sEmail')return all(k=>/e-?mail/i.test(k)&&!par(k)).join('; ');
-  if(kind==='pEmail')return all(k=>/e-?mail/i.test(k)&&par(k)).join('; ');
-  if(kind==='parent')return all(k=>par(k)&&!/mail|phone|cell/i.test(k)).join(' ');
-  if(kind==='class')return s.fields.Course||'';
-  const full=all(k=>!par(k)&&/^(student[ _]*)?(full[ _]*)?name$|^student$/i.test(k.trim()))[0];
-  return full||all(k=>!par(k)&&/first/i.test(k)).concat(all(k=>!par(k)&&/last|surname/i.test(k))).join(' ')||s.fields[keys[0]]||'';
+  const keys=Object.keys(s.fields), par=k=>/parent|guardian/i.test(k);
+  const f=s.fields,join=(...k)=>k.map(x=>f[x]).filter(Boolean).join(' ');
+  const emails=list=>[...new Set(list.map(k=>f[k]).filter(Boolean))].join('; ');
+  if(kind==='sEmail')return f['Student email']||f['Email Address']||'';
+  if(kind==='pEmail')return emails(keys.filter(k=>par(k)&&/e-?mail/i.test(k)));
+  if(kind==='parent')return f[PG+' preferred way to be addressed']||join(PG+' First Name',PG+' Last name');
+  if(kind==='class')return f.Course||'';
+  return [f['Preferred name']||f['First name'],f['Last name']].filter(Boolean).join(' ')||f['Email Address']||f['Student email']||'';
 }
 const current=()=>db.students.find(s=>s.id===$('student').value);
 
@@ -200,11 +234,12 @@ function parse(text){
   return rows.filter(r=>r.some(x=>x.trim()));
 }
 function merge(list){
-  const key=s=>(get(s,'name')+'|'+get(s,'class')).toLowerCase();
+  const same=(a,b)=>get(a,'name').toLowerCase()===get(b,'name').toLowerCase()&&(!a.fields.Course||!b.fields.Course||a.fields.Course===b.fields.Course);
   list.forEach(n=>{
     n.fields=normalize(n.fields);
-    const old=db.students.find(s=>s.id===n.id||key(s)===key(n));
-    if(old)Object.assign(old.fields,n.fields);else db.students.push({id:n.id||uid(),fields:n.fields});
+    const old=db.students.find(s=>s.id===n.id)||db.students.find(s=>same(s,n));
+    if(old)Object.entries(n.fields).forEach(([k,v])=>{if(v)old.fields[k]=v});
+    else db.students.push({id:n.id||uid(),fields:n.fields});
   });
 }
 function importText(text){
@@ -254,7 +289,7 @@ function showStudent(){
 function edit(s){
   editing=s;
   const fields=s?s.fields:{};
-  const keys=[...new Set([...COLS.filter((c,i)=>i<5||!db.students.length),...db.students.flatMap(x=>Object.keys(x.fields)),...Object.keys(fields)])];
+  const keys=[...new Set([...COLS,...db.students.flatMap(x=>Object.keys(x.fields)),...Object.keys(fields)])];
   $('fields').replaceChildren(...keys.map(k=>{
     const l=el('label',k),i=el('input');l.className='row';i.className='grow';i.name=k;i.value=fields[k]||'';l.append(i);return l;
   }));
@@ -269,7 +304,9 @@ const body=()=>['greeting','reason','closing'].map(id=>fill($(id).value).trim())
 function preview(){$('preview').textContent='Subject: '+fill($('subject').value)+'\n\n'+body()}
 function insert(t){
   const email=$('type').value==='Email';
-  const box=$(email?$('target').value:'notes');
+  let id=$('target').value;
+  if(id==='last')id=lastBox;
+  const box=$(email||id==='notes'?id:'notes');
   const out=box.id==='notes'?fill(t):t;
   const a=box.selectionStart,before=box.value.slice(0,a);
   const gap=before&&!/\s$/.test(before)?' ':'';
@@ -332,7 +369,8 @@ function showRecords(){
   if(by!=='new')found.sort((a,b)=>(by==='class'?cmp(a.cls,b.cls)||cmp(a.period,b.period):0)||cmp(a.student,b.student));
   $('recordList').replaceChildren(...found.map(r=>{
     const s=el('section');
-    s.append(el('h2',r.type+', '+r.student+', '+new Date(r.timestamp).toLocaleString()),el('pre',describe(r)),
+    s.append(el('h2',r.type+', '+r.student+', '+new Date(r.timestamp).toLocaleString()+(r.edited?' (edited)':'')),el('pre',describe(r)),
+      el('button','Edit record',()=>editRecord(r,s)),
       el('button','Copy',()=>copy(describe(r))),
       el('button','Delete',()=>{if(confirm('Delete this record?')){db.records=db.records.filter(x=>x!==r);store();showRecords()}}));
     return s;
@@ -410,6 +448,7 @@ $('emailOnly').onclick=()=>copy(body());
 document.querySelectorAll('[name=action]').forEach(x=>x.onchange=()=>$('pmOptions').hidden=action()!=='PM detention');
 $('pmCount').onchange=()=>servedInputs($('pmServed'),+$('pmCount').value,readServed($('pmServed')));
 $('pmView').onchange=showPMs;
+['subject','greeting','reason','closing','notes'].forEach(id=>$(id).onfocus=()=>lastBox=id);
 resetAction();
 $('recordSort').onchange=showRecords;
 ['sort','sort2'].forEach(id=>$(id).onchange=e=>{$('sort').value=$('sort2').value=e.target.value;render()});
